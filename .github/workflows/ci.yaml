@@ -1,0 +1,82 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - 'master'
+  pull_request:
+    branches:
+      - 'master'
+  schedule:
+    - cron: '0 0 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  Lint-Audit-Coverage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      UV_LOCKED: "1"
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      with:
+        version: "0.13.6"
+        checksum: "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645"
+    - name: Sync locked environment
+      run: uv sync
+    - name: Lint and type check
+      run: make lint
+    - name: Security audit (bandit)
+      run: make audit
+    - name: ShellCheck and bash syntax check
+      run: |
+        shellcheck debugger.sh
+        bash -n debugger.sh
+    - name: Test suite with coverage and privacy audit
+      run: uv run pytest --cov=homekit_thread_debugger --cov-report=term-missing ./test
+
+  Test-Matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            python-version: "3.11"
+          - os: ubuntu-24.04
+            python-version: "3.12"
+          - os: ubuntu-24.04
+            python-version: "3.13"
+          - os: ubuntu-24.04
+            python-version: "3.14"
+          - os: macos-15
+            python-version: "3.14"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      UV_LOCKED: "1"
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+    - name: Setup uv (Linux)
+      if: runner.os == 'Linux'
+      uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      with:
+        version: "0.13.6"
+        checksum: "f29c3e94ffabd7e6f3ba521dba169a9b7ec12100bf3257087f0f24f6123f3645"
+    - name: Setup uv (macOS)
+      if: runner.os == 'macOS'
+      uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2  # v10.3.3
+      with:
+        version: "0.13.6"
+    - name: Run test suite on Python ${{ matrix.python-version }} (${{ matrix.os }})
+      run: |
+        uv python install "${{ matrix.python-version }}"
+        uv sync --python "${{ matrix.python-version }}"
+        uv run --python "${{ matrix.python-version }}" pytest ./test
