@@ -650,6 +650,8 @@ class _PcapAnalyzerState:
         self.hubs: dict[str, _HubAccum] = {}
         self.partitions: set[str] = set()
         self.omr_prefixes: set[str] = set()
+        self.ra_pio_prefixes: set[str] = set()
+        self.ra_rio_prefixes: set[str] = set()
         self.ra_routers: dict[str, set[str]] = defaultdict(set)
         self.icmpv6_counts: Counter[str] = Counter()
         self.coap_packets = 0
@@ -789,13 +791,13 @@ class _PcapAnalyzerState:
                     if pio.valid_lifetime > 0:
                         pfx = _extract_ula_prefix(pio.prefix)
                         if pfx is not None:
-                            self.omr_prefixes.add(pfx)
+                            self.ra_pio_prefixes.add(pfx)
                             self.ra_routers[ip_pkt.src].add(pfx)
                 for rio in ra.routes:
                     if rio.lifetime > 0 and rio.prefix_len == 64:
                         pfx = _extract_ula_prefix(rio.prefix)
                         if pfx is not None:
-                            self.omr_prefixes.add(pfx)
+                            self.ra_rio_prefixes.add(pfx)
                             self.ra_routers[ip_pkt.src].add(pfx)
         elif icmp_type == 135:
             bucket.icmpv6_ns += 1
@@ -1036,7 +1038,13 @@ def analyze_pcap(path: str | Path, *, bucket_seconds: float = 10.0) -> PcapAnaly
     mdns_rate = round(total_mdns / effective_dur, 2)
     goodbye_rate = round(state.total_goodbyes / effective_dur, 2)
     partitions = sorted(state.partitions)
-    omr_prefixes = sorted(state.omr_prefixes)
+    # Prefer RA Route Information Options (RIO) as authoritative Thread OMR /64 prefixes;
+    # exclude on-link LAN ULA PIO prefixes unless no RIO was observed in the capture.
+    if state.ra_rio_prefixes:
+        omr_set = set(state.ra_rio_prefixes) | (state.omr_prefixes - state.ra_pio_prefixes)
+    else:
+        omr_set = set(state.omr_prefixes) | set(state.ra_pio_prefixes)
+    omr_prefixes = sorted(omr_set)
 
     verdict, findings = _build_findings(
         mdns_v4=state.mdns_v4,
