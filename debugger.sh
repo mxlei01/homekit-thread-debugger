@@ -146,7 +146,9 @@ prompt_anonymize_pcap() {
         return 0
     fi
 
-    local default_dst="${CAPTURE_DIR}/$(basename "${src_path%.pcap}")_anon.pcap"
+    local base_name=""
+    base_name="$(basename "${src_path%.pcap}")"
+    local default_dst="${CAPTURE_DIR}/${base_name}_anon.pcap"
     read -r -p "Output anonymized PCAP path [${default_dst}]: " dst_path || return 0
     dst_path="${dst_path:-${default_dst}}"
     read -r -p "Start offset seconds [0]: " start_off || return 0
