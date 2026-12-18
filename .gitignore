@@ -1,0 +1,25 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Local captures & diagnostic output (never commit raw LAN captures)
+captures/
+*.pcap
+*.pcapng
+*.jsonl
+!test/fixtures/*_anon.pcap
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,82 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "homekit-thread-debugger"
+version = "0.1.0"
+description = "Interactive HomeKit, Thread, and mDNS/Bonjour network diagnostics, PCAP storm analyzer, and capture anonymizer"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Max Lei" }]
+keywords = ["homekit", "thread", "mdns", "bonjour", "pcap", "openthread", "networking", "diagnostics"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: System :: Networking :: Monitoring",
+    "Typing :: Typed",
+]
+dependencies = []
+
+[project.scripts]
+homekit-thread-debugger = "homekit_thread_debugger.cli:main"
+
+[project.urls]
+Source = "https://github.com/mxlei01/homekit-thread-debugger"
+Issues = "https://github.com/mxlei01/homekit-thread-debugger/issues"
+Changelog = "https://github.com/mxlei01/homekit-thread-debugger/blob/master/CHANGELOG.md"
+
+[dependency-groups]
+dev = [
+    "bandit>=1.8.0",
+    "pytest>=8.3.0",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.11.0",
+    "ty>=0.0.1a7",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["homekit_thread_debugger"]
+
+[tool.pytest.ini_options]
+addopts = "-rf --strict-config --strict-markers"
+testpaths = ["test"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+extend-select = ["D", "C90", "I", "PT"]
+ignore = ["D203", "D213"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.mccabe]
+max-complexity = 18
+
+[tool.ruff.lint.isort]
+known-first-party = ["homekit_thread_debugger"]
+
+[tool.ruff.lint.per-file-ignores]
+"test/**" = ["D100", "D103", "D104"]
+
+[tool.bandit]
+# B101: assert narrows types; B404/B603/B607: subprocess calls use fixed
+# argv lists without shell=True for local diagnostic binaries (ping, ndp, etc.).
+skips = ["B101", "B404", "B603", "B607"]
+exclude_dirs = [".venv", "build", "dist"]
