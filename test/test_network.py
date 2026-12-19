@@ -240,6 +240,40 @@ def test_topology_accumulator_maps_border_routers_and_thread_devices() -> None:
     assert json.loads(to_json(report))["verdict"] == "OK"
 
 
+def test_topology_accumulator_ignores_local_host_and_caps_hap_queries() -> None:
+    acc = _TopologyAccumulator(ignore_source_ips={"192.0.2.42", "fe80::a000:42"}, max_hap_queries=2)
+    ptr_pkt = build_dns_packet(
+        DNSPacket(
+            txid=0,
+            flags=0x8400,
+            qr=1,
+            answers=[
+                DNSRecord(
+                    name="_hap._udp.local",
+                    rtype=12,
+                    rtype_name="PTR",
+                    rclass=1,
+                    cache_flush=False,
+                    ttl=4500,
+                    rdata=encode_name(f"Accessory-{idx:02d}._hap._udp.local"),
+                )
+                for idx in range(1, 6)
+            ],
+        )
+    )
+    # Self-sourced packets must not inflate ambient counts.
+    acc.process_packet("192.0.2.42", False, ptr_pkt)
+    acc.process_packet("fe80::a000:42%en0", True, ptr_pkt)
+    assert acc.mdns_v4 == 0
+    assert acc.mdns_v6 == 0
+
+    # Remote response is counted once and caps follow-up HAP SRV queries to 2.
+    acc.process_packet("192.0.2.10", False, ptr_pkt)
+    assert acc.mdns_v4 == 1
+    assert len(acc.hap_services) == 5
+    assert len(acc.pending_queries) == 2
+
+
 def test_mocked_ping_routes_logs_and_formatters() -> None:
     with patch("homekit_thread_debugger.network._run_cmd") as mock_cmd:
         mock_cmd.return_value = (0, "16 bytes from fd00:1:1:2::101: icmp_seq=0 time=19.5 ms\n", "")
