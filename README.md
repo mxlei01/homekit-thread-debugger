@@ -48,6 +48,7 @@ cd homekit-thread-debugger
   11) Analyze a PCAP Capture (or Bundled Anonymized Fixtures)
   12) Anonymize & Slice a PCAP Capture for Safe Public Sharing
   13) Run Test, Lint, Type & Security Suite (make check)
+  14) Generate Visual HTML Diagnostic Report (+ SVG Block Diagram)
    s) Session Settings (interface, duration, capture dir, JSON)
    q) Quit
 --------------------------------------------------------------
@@ -63,6 +64,12 @@ Pass any subcommand directly to `./debugger.sh`, `python3 -m homekit_thread_debu
 
 # Live Thread Border Router roles, partitions, TREL, SRPL, and mDNS rates
 ./debugger.sh topology --duration 10
+
+# Generate a self-contained live HTML report with inline SVG block diagram & open in browser
+./generate_report.sh --open
+
+# Or generate an HTML storm report directly from an offline PCAP capture
+./generate_report.sh --pcap test/fixtures/storm_rejoin_anon.pcap --open
 
 # Analyze a tcpdump capture (or try the bundled anonymized storm fixture)
 ./debugger.sh analyze-pcap test/fixtures/storm_rejoin_anon.pcap --bucket-seconds 1
@@ -85,7 +92,8 @@ Pass any subcommand directly to `./debugger.sh`, `python3 -m homekit_thread_debu
 | `inventory` | Bonjour / DNS-SD service discovery (PTY-backed `dns-sd` on macOS, pure-Python fallback on Linux) |
 | `watch` | Live event stream of Border Router role transitions, partition changes, and Goodbye bursts |
 | `capture` | Synchronized IPv4/IPv6 mDNS JSONL + macOS `Home`/`homed`/`mDNSResponder` syslog recording |
-| `analyze-pcap` | Pure-Python libpcap storm analyzer (mDNS rates, Goodbyes, TSR, HAP `s#`, RAs, CoAP, Echo RTT, TCP RST) |
+| `report` | Generate a self-contained HTML dashboard with SVG network/device block diagram & Goodbye/TSR chart |
+| `analyze-pcap` | Pure-Python libpcap storm analyzer (mDNS rates, Goodbyes, TSR, HAP `s#`, RAs, CoAP, Echo RTT, TCP RST; supports `--html`) |
 | `anonymize-pcap` | Allowlist-only multi-layer PCAP anonymizer and time/packet slicer |
 | `interactive` | Pure-Python persistent interactive menu |
 

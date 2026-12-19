@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import argparse
 import sys
+import webbrowser
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +40,7 @@ from homekit_thread_debugger.network import (
     watch_hub,
 )
 from homekit_thread_debugger.pcap import analyze_pcap
+from homekit_thread_debugger.report import write_health_html, write_pcap_html
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -90,6 +93,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_pcap = sub.add_parser("analyze-pcap", help="Analyze a libpcap (.pcap) capture for HomeKit/Thread storms.")
     p_pcap.add_argument("path", help="Path to the .pcap file to analyze.")
     p_pcap.add_argument("--bucket-seconds", type=float, default=10.0, help="Timeline bucket width in seconds.")
+    p_pcap.add_argument("--html", default=None, help="Optional path to also write a self-contained HTML report.")
+    p_pcap.add_argument("--open", action="store_true", dest="open_browser", help="Open generated HTML in browser.")
+
+    p_report = sub.add_parser(
+        "report",
+        help="Generate a self-contained HTML diagnostic report with inline SVG network block diagram.",
+    )
+    p_report.add_argument(
+        "-o", "--output", default=None, help="Output HTML file path (default: reports/report_<ts>.html)."
+    )
+    p_report.add_argument("--duration", type=float, default=8.0, help="mDNS discovery window in seconds (default: 8).")
+    p_report.add_argument("--ping-limit", type=int, default=12, help="Max Thread devices to ping (default: 12).")
+    p_report.add_argument("--log-minutes", type=int, default=15, help="macOS mDNSResponder log lookback (default: 15).")
+    p_report.add_argument(
+        "--check-hubs",
+        action="store_true",
+        help="Also ping every Border Router over IPv4, IPv6 ULA, and IPv6 Link-Local.",
+    )
+    p_report.add_argument("--title", default=None, help="Optional custom HTML page title.")
+    p_report.add_argument("--open", action="store_true", dest="open_browser", help="Open generated HTML in browser.")
 
     p_anon = sub.add_parser("anonymize-pcap", help="Slice and deeply anonymize a .pcap capture for safe sharing.")
     p_anon.add_argument("src", help="Input raw .pcap file path.")
@@ -114,7 +137,39 @@ def _cmd_analyze_pcap(args: argparse.Namespace) -> int:
         print(f"Error: PCAP file not found: {src}", file=sys.stderr)
         return 2
     analysis = analyze_pcap(src, bucket_seconds=args.bucket_seconds)
+    if args.html:
+        out_path = write_pcap_html(analysis, args.html)
+        if not args.as_json:
+            print(f"HTML report written to: {out_path}")
+        if args.open_browser:
+            webbrowser.open(out_path.resolve().as_uri())
     _emit(analysis, format_pcap_analysis(analysis), as_json=args.as_json)
+    return 0
+
+
+def _cmd_report(args: argparse.Namespace) -> int:
+    health = run_health_check(
+        duration=args.duration,
+        ping_limit=args.ping_limit,
+        log_minutes=args.log_minutes,
+        interface=args.interface,
+    )
+    hub_reach = (
+        check_hub_reachability(interface=health.interface.name, topology=health.topology) if args.check_hubs else None
+    )
+    if args.output:
+        dst = Path(args.output)
+    else:
+        stamp = datetime.now(tz=UTC).strftime("%Y%m%dT%H%M%SZ")
+        dst = Path("reports") / f"homekit_report_{stamp}.html"
+    written = write_health_html(health, dst, hub_reachability=hub_reach, title=args.title)
+    if args.open_browser:
+        webbrowser.open(written.resolve().as_uri())
+    if args.as_json:
+        print(to_json({"report_path": str(written.resolve()), "verdict": health.verdict, "health": health.to_dict()}))
+    else:
+        print(format_health_report(health))
+        print(f"\nHTML report written to: {written.resolve()}")
     return 0
 
 
@@ -247,6 +302,8 @@ def _dispatch(args: argparse.Namespace) -> int:
         return 0
     if cmd == "analyze-pcap":
         return _cmd_analyze_pcap(args)
+    if cmd == "report":
+        return _cmd_report(args)
     if cmd == "anonymize-pcap":
         return _cmd_anonymize_pcap(args)
     return 1
