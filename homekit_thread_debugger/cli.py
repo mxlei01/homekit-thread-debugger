@@ -15,6 +15,7 @@ from homekit_thread_debugger.anonymizer import slice_and_anonymize_pcap
 from homekit_thread_debugger.formatting import (
     format_anonymize_stats,
     format_bonjour_inventory,
+    format_coap_ping_report,
     format_health_report,
     format_hub_reachability,
     format_live_capture,
@@ -30,6 +31,7 @@ from homekit_thread_debugger.network import (
     WatchEvent,
     check_hub_reachability,
     check_mdns_logs,
+    coap_ping_thread_devices,
     detect_default_interface,
     inspect_bonjour_inventory,
     inspect_ipv6_routes,
@@ -39,7 +41,7 @@ from homekit_thread_debugger.network import (
     scan_topology,
     watch_hub,
 )
-from homekit_thread_debugger.pcap import analyze_pcap
+from homekit_thread_debugger.pcap import COAP_PORT, analyze_pcap
 from homekit_thread_debugger.report import write_health_html, write_pcap_html
 
 
@@ -72,6 +74,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_ping.add_argument("--limit", type=int, default=8, help="Max discovered devices to ping (default: 8).")
     p_ping.add_argument("--timeout", type=float, default=2.0, help="Per-probe timeout in seconds (default: 2).")
+
+    p_coap = sub.add_parser(
+        "coap-ping",
+        help="Send read-only RFC 7252 Layer-7 CoAP pings (UDP 5683) to detect wedged Thread accessories.",
+    )
+    p_coap.add_argument(
+        "targets", nargs="*", help="Optional explicit IPv6/IPv4 addresses to CoAP-ping instead of auto-discovery."
+    )
+    p_coap.add_argument("--port", type=int, default=COAP_PORT, help="UDP port for explicit targets (default: 5683).")
+    p_coap.add_argument("--limit", type=int, default=16, help="Max discovered devices to probe (default: 16).")
+    p_coap.add_argument("--timeout", type=float, default=2.0, help="Per-attempt timeout in seconds (default: 2).")
+    p_coap.add_argument("--retries", type=int, default=2, help="CoAP probe attempts per device (default: 2).")
 
     p_hubs = sub.add_parser("hubs", help="Test IPv4 vs IPv6 ULA vs IPv6 Link-Local reachability across hubs.")
     p_hubs.add_argument("--duration", type=float, default=5.0, help="Hub discovery window in seconds (default: 5).")
@@ -281,6 +295,17 @@ def _dispatch(args: argparse.Namespace) -> int:
         targets = [(t, t) for t in args.targets] if args.targets else None
         rep = ping_thread_devices(targets, limit=args.limit, timeout=args.timeout, interface=args.interface)
         _emit(rep, format_ping_report(rep), as_json=args.as_json)
+        return 0
+    if cmd == "coap-ping":
+        endpoints = [(t, t, args.port) for t in args.targets] if args.targets else None
+        rep = coap_ping_thread_devices(
+            endpoints,
+            limit=args.limit,
+            timeout=args.timeout,
+            retries=args.retries,
+            interface=args.interface,
+        )
+        _emit(rep, format_coap_ping_report(rep), as_json=args.as_json)
         return 0
     if cmd == "hubs":
         rep = check_hub_reachability(duration=args.duration, interface=args.interface)

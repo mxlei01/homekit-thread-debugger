@@ -261,6 +261,7 @@ print_menu() {
     printf '  12) Anonymize & Slice a PCAP Capture for Safe Public Sharing\n'
     printf '  13) Run Test, Lint, Type & Security Suite (make check)\n'
     printf '  14) Generate Visual HTML Diagnostic Report (+ SVG Block Diagram)\n'
+    printf '  15) Layer-7 CoAP Ping Test (Detect Wedged Thread Accessories)\n'
     printf '   s) Session Settings (interface, duration, capture dir, JSON)\n'
     printf '   q) Quit\n'
     printf '%s\n' '--------------------------------------------------------------'
@@ -272,7 +273,7 @@ trap 'printf "\n(Use q to quit)\n"' INT
 while true; do
     print_menu
     choice=""
-    if ! read -r -p "Select an option [1-14, s, q]: " choice; then
+    if ! read -r -p "Select an option [1-15, s, q]: " choice; then
         printf '\nExiting.\n'
         break
     fi
@@ -350,6 +351,13 @@ while true; do
             ;;
         14)
             prompt_html_report
+            pause_for_menu
+            ;;
+        15)
+            coap_limit=""
+            read -r -p "Max Thread devices to CoAP-ping [16]: " coap_limit || true
+            coap_limit="${coap_limit:-16}"
+            run_with_flags coap-ping --limit "${coap_limit}"
             pause_for_menu
             ;;
         s|S)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from homekit_thread_debugger.network import (
     BorderRouterInfo,
+    CoapPingResult,
     HealthReport,
     HubReachabilityReport,
     HubReachabilityResult,
@@ -40,6 +41,8 @@ class _DiagramDevice:
     target: str
     reachable: bool | None
     rtt_ms: float | None
+    coap_reachable: bool | None = None
+    coap_rtt_ms: float | None = None
 
 
 def _esc(value: object) -> str:
@@ -303,13 +306,16 @@ def _render_topology_svg(
     )
     cur_y += omr_box_h + 24
 
-    # Device Grid (Connected vs Unreachable Thread accessories)
+    # Device Grid (Connected vs Unreachable / CoAP-Wedged Thread accessories)
     dev_cards: list[tuple[str, str, str, str, bool]] = []
     for dev in devices[:15]:
-        if dev.reachable is True:
-            status = f"CONNECTED • {dev.rtt_ms:.1f} ms" if dev.rtt_ms is not None else "CONNECTED"
-            dev_cards.append((dev.name, status, "#10b981", "#064e3b", False))
-        elif dev.reachable is False:
+        if dev.coap_reachable is False and dev.reachable is True:
+            dev_cards.append((dev.name, "ICMP OK • COAP TIMEOUT!", "#f43f5e", "#4c0519", True))
+        elif dev.reachable is True:
+            rtt_part = f"{dev.rtt_ms:.1f} ms" if dev.rtt_ms is not None else "OK"
+            coap_part = f" • CoAP {dev.coap_rtt_ms:.1f} ms" if dev.coap_rtt_ms is not None else ""
+            dev_cards.append((dev.name, f"CONNECTED • {rtt_part}{coap_part}", "#10b981", "#064e3b", False))
+        elif dev.reachable is False or dev.coap_reachable is False:
             dev_cards.append((dev.name, "UNREACHABLE", "#f43f5e", "#4c0519", True))
         else:
             dev_cards.append((dev.name, "DISCOVERED (NOT PINGED)", "#64748b", "#1e293b", False))
@@ -580,24 +586,33 @@ def _render_hubs_table(
 def _render_ping_and_devices_table(
     pings: list[PingResult],
     discovered: list[tuple[str, str]],
+    coap_pings: list[CoapPingResult] | None = None,
 ) -> str:
-    """Render connected vs unreachable Thread devices plus remaining discovered accessories."""
+    """Render connected vs unreachable Thread devices (ICMPv6 + Layer-7 CoAP) plus discovered accessories."""
+    coap_by_target = {c.target: c for c in (coap_pings or [])}
     rows: list[str] = []
     pinged_addrs: set[str] = set()
     for p in pings:
         pinged_addrs.add(p.target)
-        badge = (
-            '<span class="pill pill-ok">Connected</span>'
-            if p.reachable
-            else '<span class="pill pill-crit">Unreachable</span>'
+        coap = coap_by_target.get(p.target)
+        icmp_badge = (
+            '<span class="pill pill-ok">OK</span>' if p.reachable else '<span class="pill pill-crit">Unreachable</span>'
         )
         rtt = f"{p.rtt_ms:.2f} ms" if p.rtt_ms is not None else (p.error or "timeout")
+        if coap is None:
+            coap_cell = '<span class="pill pill-muted">-</span>'
+        elif coap.reachable:
+            c_rtt = f"{coap.rtt_ms:.1f} ms" if coap.rtt_ms is not None else "OK"
+            coap_cell = f'<span class="pill pill-ok">COAP-OK ({_esc(c_rtt)})</span>'
+        else:
+            coap_cell = f'<span class="pill pill-crit">COAP-FAIL ({_esc(coap.error or "timeout")})</span>'
         rows.append(
             "<tr>"
             f"<td><strong>{_esc(p.name)}</strong></td>"
             f'<td class="mono">{_esc(p.target)}</td>'
-            f"<td>{badge}</td>"
+            f"<td>{icmp_badge}</td>"
             f'<td class="mono">{_esc(rtt)}</td>'
+            f"<td>{coap_cell}</td>"
             "</tr>"
         )
 
@@ -610,6 +625,7 @@ def _render_ping_and_devices_table(
             f'<td class="mono">{_esc(addr)}</td>'
             '<td><span class="pill pill-muted">Discovered</span></td>'
             '<td class="mono muted">not pinged</td>'
+            '<td><span class="pill pill-muted">-</span></td>'
             "</tr>"
         )
 
@@ -618,7 +634,7 @@ def _render_ping_and_devices_table(
 
     return (
         '<div class="table-wrap"><table><thead><tr>'
-        "<th>Device</th><th>Thread IPv6 ULA</th><th>Status</th><th>RTT / Note</th>"
+        "<th>Device</th><th>Thread IPv6 ULA</th><th>ICMPv6</th><th>ICMP RTT</th><th>Layer-7 CoAP (UDP 5683)</th>"
         "</tr></thead><tbody>" + "".join(rows) + "</tbody></table></div>"
     )
 
@@ -789,8 +805,18 @@ def render_health_html(
         )
         for h in topo.border_routers
     ]
+    coap_pings = report.coap_pings
+    coap_map = {c.target: c for c in coap_pings.results} if coap_pings is not None else {}
     diagram_devices = [
-        _DiagramDevice(name=p.name, target=p.target, reachable=p.reachable, rtt_ms=p.rtt_ms) for p in pings.results
+        _DiagramDevice(
+            name=p.name,
+            target=p.target,
+            reachable=p.reachable,
+            rtt_ms=p.rtt_ms,
+            coap_reachable=coap_map[p.target].reachable if p.target in coap_map else None,
+            coap_rtt_ms=coap_map[p.target].rtt_ms if p.target in coap_map else None,
+        )
+        for p in pings.results
     ]
     extra_acc = max(0, topo.hap_services_count - len(diagram_devices))
 
@@ -859,7 +885,15 @@ def render_health_html(
             if logs.available
             else f"Rate={topo.goodbye_rate_per_sec:.2f}/s",
         ),
-        ("Thread Pings", f"{pings.reachable}/{pings.total} OK", f"{pings.loss_pct:.1f}% loss"),
+        (
+            "Thread Pings",
+            f"{pings.reachable}/{pings.total} ICMP",
+            (
+                f"CoAP L7: {coap_pings.reachable}/{coap_pings.total} OK ({coap_pings.loss_pct:.1f}% loss)"
+                if coap_pings is not None
+                else f"{pings.loss_pct:.1f}% loss"
+            ),
+        ),
         ("OMR /64 Prefixes", str(len(omr_display)), f"{topo.hap_services_count} HAP services"),
     ]
     kpi_html = "".join(
@@ -882,7 +916,7 @@ def render_health_html(
         f'<section class="card"><h2>Network Topology &amp; Device Block Diagram</h2>{topology_svg}</section>',
         f'<section class="card"><h2>Goodbye &amp; TSR Storm Timeline (last {logs.minutes}m mDNSResponder log)</h2>{storm_chart}</section>',
         f'<section class="card"><h2>Thread Border Routers — Roles, TREL &amp; SRPL State</h2>{_render_hubs_table(topo.border_routers, reach_map)}</section>',
-        f'<section class="card"><h2>Thread Accessories — Connected vs Unreachable</h2>{_render_ping_and_devices_table(pings.results, topo.thread_device_addresses)}</section>',
+        f'<section class="card"><h2>Thread Accessories — Connected vs Unreachable</h2>{_render_ping_and_devices_table(pings.results, topo.thread_device_addresses, coap_pings.results if coap_pings else None)}</section>',
         (
             '<section class="card"><h2>Top mDNS &amp; Goodbye Talkers</h2><div class="two-col">'
             f"{_render_sender_bars('Top Ambient mDNS Senders', topo.top_mdns_senders, '#38bdf8')}"

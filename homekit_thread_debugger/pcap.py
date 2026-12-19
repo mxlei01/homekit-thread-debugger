@@ -569,6 +569,15 @@ def parse_coap_header(payload: bytes) -> CoAPHeader | None:
     )
 
 
+def build_coap_ping(msg_id: int = 0x4201) -> bytes:
+    """Build a 4-byte RFC 7252 Empty Confirmable CoAP Ping (ver=1, CON, code 0.00).
+
+    Per RFC 7252 Section 4.2, a live CoAP server responds to an Empty CON
+    message with a matching 4-byte RST message without altering any state.
+    """
+    return struct.pack("!BBH", 0x40, 0x00, msg_id & 0xFFFF)
+
+
 def _extract_ula_prefix(ip_str: str) -> str | None:
     """Return the `/64` prefix string if `ip_str` is an `fd00::/8` ULA IPv6 address."""
     try:

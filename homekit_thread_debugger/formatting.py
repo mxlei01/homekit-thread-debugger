@@ -11,6 +11,7 @@ from typing import Any
 from homekit_thread_debugger.anonymizer import AnonymizeStats
 from homekit_thread_debugger.network import (
     BonjourInventoryReport,
+    CoapPingReport,
     HealthReport,
     HubReachabilityReport,
     LiveCaptureReport,
@@ -243,6 +244,27 @@ def format_ping_report(report: PingReport) -> str:
     return "\n".join(lines)
 
 
+def format_coap_ping_report(report: CoapPingReport) -> str:
+    """Format a Layer-7 RFC 7252 CoAP Ping `CoapPingReport`."""
+    lines = [
+        "=== Thread Device Layer-7 CoAP Ping Test (RFC 7252) ===",
+        f"Summary: {report.reachable}/{report.total} CoAP responsive ({report.loss_pct:.1f}% loss)",
+    ]
+    if report.results:
+        lines.append("")
+        rows = [
+            [
+                r.name,
+                f"[{r.target}]:{r.port}" if ":" in r.target else f"{r.target}:{r.port}",
+                "COAP-OK" if r.reachable else "COAP-FAIL",
+                f"{r.rtt_ms:.2f} ms" if r.rtt_ms is not None else (r.error or "-"),
+            ]
+            for r in report.results
+        ]
+        lines.extend(_format_table(["Device", "Endpoint", "CoAP Status", "RTT / Error"], rows))
+    return "\n".join(lines)
+
+
 def format_hub_reachability(report: HubReachabilityReport) -> str:
     """Format a `HubReachabilityReport` comparing IPv4 vs IPv6 ULA vs IPv6 Link-Local."""
 
@@ -353,6 +375,11 @@ def format_health_report(report: HealthReport) -> str:
             f"({report.thread_pings.loss_pct:.1f}% loss)"
         ),
     ]
+    if report.coap_pings is not None:
+        lines.append(
+            f"CoAP Layer-7 Pings: {report.coap_pings.reachable}/{report.coap_pings.total} OK "
+            f"({report.coap_pings.loss_pct:.1f}% loss)"
+        )
     if report.mdns_logs.available:
         lines.append(
             f"macOS mDNSResponder Logs ({report.mdns_logs.minutes}m): "
