@@ -3,10 +3,12 @@ from __future__ import annotations
 import json
 import socket
 import struct
+import threading
 from unittest.mock import patch
 
 from homekit_thread_debugger.formatting import (
     format_bonjour_inventory,
+    format_coap_ping_report,
     format_health_report,
     format_hub_reachability,
     format_mdns_logs,
@@ -35,6 +37,8 @@ from homekit_thread_debugger.network import (
     _finalize_topology,
     _TopologyAccumulator,
     check_mdns_logs,
+    coap_ping_host,
+    coap_ping_thread_devices,
     inspect_ipv6_routes,
     parse_ifconfig_addresses,
     parse_linux_ip6_routes,
@@ -233,6 +237,7 @@ def test_topology_accumulator_maps_border_routers_and_thread_devices() -> None:
     assert report.partitions == ["aabb0001"]
     assert report.omr_prefixes == ["fd00:1:1:2::/64"]
     assert report.thread_device_addresses == [("Bulb-01", "fd00:1:1:2::101")]
+    assert report.thread_device_endpoints == [("Bulb-01", "fd00:1:1:2::101", 55000)]
 
     rendered = format_topology_report(report)
     assert "Hub-01" in rendered
@@ -272,6 +277,45 @@ def test_topology_accumulator_ignores_local_host_and_caps_hap_queries() -> None:
     assert acc.mdns_v4 == 1
     assert len(acc.hap_services) == 5
     assert len(acc.pending_queries) == 2
+
+
+def test_coap_ping_loopback_success_and_timeout() -> None:
+    srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    srv.bind(("127.0.0.1", 0))
+    srv.settimeout(3.0)
+    port = srv.getsockname()[1]
+
+    def _responder() -> None:
+        try:
+            data, peer = srv.recvfrom(64)
+            if len(data) >= 4:
+                msg_id = struct.unpack("!H", data[2:4])[0]
+                # RFC 7252 Empty RST (ver=1, type=3 -> 0x70, code=0.00)
+                srv.sendto(struct.pack("!BBH", 0x70, 0x00, msg_id), peer)
+        finally:
+            srv.close()
+
+    t = threading.Thread(target=_responder, daemon=True)
+    t.start()
+    ok = coap_ping_host("127.0.0.1", port=port, name="Loopback-Bulb", timeout=1.0, retries=1, msg_id=0x4321)
+    t.join(timeout=2.0)
+    assert ok.reachable is True
+    assert ok.msg_type == 3
+    assert ok.rtt_ms is not None
+
+    # Silent socket produces a clean coap-timeout result
+    silent = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    silent.bind(("127.0.0.1", 0))
+    silent_port = silent.getsockname()[1]
+    try:
+        rep = coap_ping_thread_devices([("Wedged-Device", "127.0.0.1", silent_port)], timeout=0.2, retries=1)
+    finally:
+        silent.close()
+    assert rep.total == 1
+    assert rep.reachable == 0
+    assert rep.loss_pct == 100.0
+    assert rep.results[0].error == "coap-timeout"
+    assert "COAP-FAIL" in format_coap_ping_report(rep)
 
 
 def test_mocked_ping_routes_logs_and_formatters() -> None:

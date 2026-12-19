@@ -8,7 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from homekit_thread_debugger.cli import main
-from homekit_thread_debugger.network import MdnsLogReport, RoutesReport
+from homekit_thread_debugger.network import CoapPingReport, CoapPingResult, MdnsLogReport, RoutesReport
 from test.test_anonymizer import HEALTHY_FIXTURE, STORM_FIXTURE
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -62,6 +62,17 @@ def test_cli_routes_and_logs_mocked(capsys: pytest.CaptureFixture[str]) -> None:
     with patch("homekit_thread_debugger.cli.check_mdns_logs", return_value=fake_logs):
         assert main(["logs", "--minutes", "5"]) == 0
         assert "mock" in capsys.readouterr().out
+
+    fake_coap = CoapPingReport(
+        total=1,
+        reachable=1,
+        loss_pct=0.0,
+        results=[CoapPingResult("Bulb-01", "fd00:1:1:2::101", 5683, True, 22.0, msg_type=3)],
+    )
+    with patch("homekit_thread_debugger.cli.coap_ping_thread_devices", return_value=fake_coap):
+        assert main(["--json", "coap-ping", "fd00:1:1:2::101"]) == 0
+        coap_out = json.loads(capsys.readouterr().out)
+        assert coap_out["reachable"] == 1
 
 
 def test_debugger_shell_syntax_help_and_interactive_quit() -> None:

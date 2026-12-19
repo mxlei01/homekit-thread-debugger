@@ -10,6 +10,8 @@ import pytest
 from homekit_thread_debugger.cli import main
 from homekit_thread_debugger.network import (
     BorderRouterInfo,
+    CoapPingReport,
+    CoapPingResult,
     HealthReport,
     HubReachabilityReport,
     HubReachabilityResult,
@@ -160,11 +162,20 @@ def _sample_health_report() -> tuple[HealthReport, HubReachabilityReport]:
     )
     pings = PingReport(
         total=2,
+        reachable=2,
+        loss_pct=0.0,
+        results=[
+            PingResult("Bulb-01", "fd00:1:1:2::101", True, 24.5),
+            PingResult("Sensor-02", "fd00:1:1:2::102", True, 31.2),
+        ],
+    )
+    coap_pings = CoapPingReport(
+        total=2,
         reachable=1,
         loss_pct=50.0,
         results=[
-            PingResult("Bulb-01", "fd00:1:1:2::101", True, 24.5),
-            PingResult("Sensor-02", "fd00:1:1:2::102", False, None, "timeout"),
+            CoapPingResult("Bulb-01", "fd00:1:1:2::101", 5683, True, 26.1, msg_type=3),
+            CoapPingResult("Sensor-02", "fd00:1:1:2::102", 5683, False, None, error="coap-timeout"),
         ],
     )
     reach = HubReachabilityReport(
@@ -187,6 +198,7 @@ def _sample_health_report() -> tuple[HealthReport, HubReachabilityReport]:
         thread_pings=pings,
         verdict="STORM",
         findings=findings,
+        coap_pings=coap_pings,
     )
     return health, reach
 
@@ -203,7 +215,9 @@ def test_render_health_html_contains_svg_diagram_charts_and_escapes_xss(tmp_path
     assert "TREL:True" in html_text
     assert "TREL:False" in html_text
     assert "CONNECTED" in html_text
-    assert "UNREACHABLE" in html_text
+    assert "ICMP OK • COAP TIMEOUT!" in html_text
+    assert "COAP-OK" in html_text
+    assert "COAP-FAIL" in html_text
     assert "SRPL" in html_text
     assert "TSR Conflicts / Flushes" in html_text
     assert "Hub-Leader" in html_text

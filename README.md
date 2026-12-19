@@ -49,6 +49,7 @@ cd homekit-thread-debugger
   12) Anonymize & Slice a PCAP Capture for Safe Public Sharing
   13) Run Test, Lint, Type & Security Suite (make check)
   14) Generate Visual HTML Diagnostic Report (+ SVG Block Diagram)
+  15) Layer-7 CoAP Ping Test (Detect Wedged Thread Accessories)
    s) Session Settings (interface, duration, capture dir, JSON)
    q) Quit
 --------------------------------------------------------------
@@ -86,6 +87,7 @@ Pass any subcommand directly to `./debugger.sh`, `python3 -m homekit_thread_debu
 | `health` | Combined topology scan, kernel IPv6 route audit, macOS mDNSResponder logs, and gentle Thread pings |
 | `topology` | Active + passive IPv4/IPv6 mDNS scan of `_meshcop._udp`, `_trel._udp`, `_srpl-tls._tcp`, and `_hap._udp` |
 | `ping` | Rate-limited ICMPv6 ping probe against discovered (or explicit) Thread devices |
+| `coap-ping` | Read-only RFC 7252 Layer-7 CoAP ping (UDP 5683) to catch wedged/unplugged Thread accessories |
 | `hubs` | IPv4 vs IPv6 ULA vs IPv6 Link-Local reachability parity matrix across all discovered hubs |
 | `routes` | Kernel IPv6 Thread OMR `/64` routes (`netstat -rn -f inet6` / `ip -6 route`) and NDP RA lifetimes |
 | `logs` | macOS `/usr/bin/log` per-minute `mDNSResponder` Goodbye & TSR event timeline |

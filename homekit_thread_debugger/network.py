@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import ipaddress
 import json
 import os
@@ -28,7 +29,7 @@ from homekit_thread_debugger.mdns import (
     parse_dns,
     send_mdns_query,
 )
-from homekit_thread_debugger.pcap import HealthFinding
+from homekit_thread_debugger.pcap import COAP_PORT, HealthFinding, build_coap_ping, parse_coap_header
 
 _PING_RTT_RE = re.compile(r"time[=<]\s*([0-9]+(?:\.[0-9]+)?)\s*ms", re.IGNORECASE)
 _SYSLOG_MINUTE_RE = re.compile(r"(\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}|\d{2}:\d{2}):\d{2}")
@@ -93,6 +94,7 @@ class TopologyReport:
     thread_device_addresses: list[tuple[str, str]]
     verdict: str
     findings: list[HealthFinding]
+    thread_device_endpoints: list[tuple[str, str, int]] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
@@ -155,6 +157,33 @@ class PingReport:
     reachable: int
     loss_pct: float
     results: list[PingResult]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return a JSON-serializable dictionary representation."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class CoapPingResult:
+    """Result of a single RFC 7252 Layer-7 CoAP Empty CON ping probe."""
+
+    name: str
+    target: str
+    port: int
+    reachable: bool
+    rtt_ms: float | None
+    msg_type: int | None = None
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class CoapPingReport:
+    """Aggregated Layer-7 CoAP ping results across Thread HAP accessories."""
+
+    total: int
+    reachable: int
+    loss_pct: float
+    results: list[CoapPingResult]
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
@@ -282,6 +311,7 @@ class HealthReport:
     thread_pings: PingReport
     verdict: str
     findings: list[HealthFinding]
+    coap_pings: CoapPingReport | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable dictionary representation."""
@@ -684,6 +714,7 @@ class _TopologyAccumulator:
         self.hap_advertisers: Counter[str] = Counter()
         self.hap_services: set[str] = set()
         self.hap_srv_targets: dict[str, str] = {}
+        self.hap_srv_ports: dict[str, int] = {}
         self.trel_hosts: set[str] = set()
         self.trel_ips: set[str] = set()
         self.trel_instances: set[str] = set()
@@ -739,7 +770,7 @@ class _TopologyAccumulator:
         elif rtype == 12 and isinstance(value, str):
             self._handle_ptr(low, value)
         elif rtype == 33 and isinstance(value, dict):
-            self._handle_srv(src_ip, name, low, str(value.get("target", "")))
+            self._handle_srv(src_ip, name, low, str(value.get("target", "")), int(value.get("port", COAP_PORT)))
         elif rtype == 16 and isinstance(value, dict):
             self._handle_txt(src_ip, name, low, value)
 
@@ -761,7 +792,7 @@ class _TopologyAccumulator:
                 self._hap_srv_queries += 1
                 self._queue_query(target, "SRV")
 
-    def _handle_srv(self, src_ip: str, name: str, low_name: str, target: str) -> None:
+    def _handle_srv(self, src_ip: str, name: str, low_name: str, target: str, port: int = COAP_PORT) -> None:
         target_low = target.lower()
         if "_meshcop._udp" in low_name:
             hub_name = name.split("._meshcop._udp", 1)[0]
@@ -782,6 +813,7 @@ class _TopologyAccumulator:
             self.hap_services.add(name)
             self.hap_advertisers[src_ip] += 1
             self.hap_srv_targets[name] = target_low
+            self.hap_srv_ports[name] = port or COAP_PORT
             if target_low not in self.host_v6_ula and self._hap_aaaa_queries < self._max_hap_queries:
                 self._hap_aaaa_queries += 1
                 self._queue_query(target, "AAAA")
@@ -967,12 +999,15 @@ def _finalize_topology(
         )
 
     thread_devices: list[tuple[str, str]] = []
+    thread_endpoints: list[tuple[str, str, int]] = []
     omr_prefixes: set[str] = set()
     for svc_name, target_low in sorted(acc.hap_srv_targets.items()):
         ula = acc.host_v6_ula.get(target_low)
         if ula and ula not in hub_ula_addrs:
             short = svc_name.split("._hap._udp", 1)[0]
+            port = acc.hap_srv_ports.get(svc_name, COAP_PORT)
             thread_devices.append((short, ula))
+            thread_endpoints.append((short, ula, port))
             pfx = _extract_ula_prefix(ula)
             if pfx:
                 omr_prefixes.add(pfx)
@@ -1018,6 +1053,7 @@ def _finalize_topology(
         thread_device_addresses=thread_devices,
         verdict=verdict,
         findings=findings,
+        thread_device_endpoints=thread_endpoints,
     )
 
 
@@ -1503,6 +1539,104 @@ def live_capture(
     )
 
 
+def coap_ping_host(
+    target: str,
+    port: int = COAP_PORT,
+    *,
+    name: str | None = None,
+    timeout: float = 2.0,
+    retries: int = 2,
+    msg_id: int = 0x4201,
+) -> CoapPingResult:
+    """Send a read-only RFC 7252 CoAP Empty Confirmable ping and wait for a matching RST/ACK."""
+    label = name or target
+    is_v6 = ":" in target
+    family = socket.AF_INET6 if is_v6 else socket.AF_INET
+    pkt = build_coap_ping(msg_id)
+    sock = socket.socket(family, socket.SOCK_DGRAM)
+    sock.settimeout(max(0.2, timeout))
+    try:
+        for _ in range(max(1, retries)):
+            t0 = time.monotonic()
+            sock.sendto(pkt, (target, port))
+            try:
+                resp, _ = sock.recvfrom(256)
+            except TimeoutError:
+                continue
+            rtt_ms = round((time.monotonic() - t0) * 1000.0, 2)
+            hdr = parse_coap_header(resp)
+            if hdr is not None and hdr.msg_id == (msg_id & 0xFFFF):
+                return CoapPingResult(
+                    name=label,
+                    target=target,
+                    port=port,
+                    reachable=True,
+                    rtt_ms=rtt_ms,
+                    msg_type=hdr.msg_type,
+                )
+        return CoapPingResult(
+            name=label,
+            target=target,
+            port=port,
+            reachable=False,
+            rtt_ms=None,
+            error="coap-timeout",
+        )
+    except OSError as exc:
+        return CoapPingResult(
+            name=label,
+            target=target,
+            port=port,
+            reachable=False,
+            rtt_ms=None,
+            error=str(exc),
+        )
+    finally:
+        sock.close()
+
+
+def coap_ping_thread_devices(
+    endpoints: list[tuple[str, str, int]] | None = None,
+    *,
+    limit: int = 16,
+    timeout: float = 2.0,
+    retries: int = 2,
+    max_workers: int = 6,
+    interface: str | None = None,
+) -> CoapPingReport:
+    """Run read-only RFC 7252 Layer-7 CoAP pings across discovered Thread HAP accessories."""
+    targets = endpoints
+    if targets is None:
+        topo = scan_topology(duration=6.0, interface=interface)
+        targets = topo.thread_device_endpoints or [
+            (name, addr, COAP_PORT) for name, addr in topo.thread_device_addresses
+        ]
+
+    chosen = targets[: max(0, limit)]
+    if not chosen:
+        return CoapPingReport(total=0, reachable=0, loss_pct=0.0, results=[])
+
+    def _probe(item: tuple[int, tuple[str, str, int]]) -> CoapPingResult:
+        idx, (dev_name, addr, port) = item
+        return coap_ping_host(
+            addr,
+            port=port,
+            name=dev_name,
+            timeout=timeout,
+            retries=retries,
+            msg_id=(0x4200 + idx) & 0xFFFF,
+        )
+
+    workers = max(1, min(max_workers, len(chosen)))
+    with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+        results = list(pool.map(_probe, enumerate(chosen)))
+
+    total = len(results)
+    reachable = sum(1 for r in results if r.reachable)
+    loss_pct = round(((total - reachable) / total * 100.0), 1) if total else 0.0
+    return CoapPingReport(total=total, reachable=reachable, loss_pct=loss_pct, results=results)
+
+
 def run_health_check(
     *,
     duration: float = 8.0,
@@ -1520,6 +1654,10 @@ def run_health_check(
         limit=ping_limit,
         interface=info.name,
     )
+    coap_endpoints = topo.thread_device_endpoints or [
+        (name, addr, COAP_PORT) for name, addr in topo.thread_device_addresses
+    ]
+    coap_pings = coap_ping_thread_devices(coap_endpoints, limit=ping_limit, interface=info.name)
 
     combined: list[HealthFinding] = [f for f in [*topo.findings, *routes.findings] if f.severity != "OK"]
     if logs.available and logs.total_goodbyes >= 50:
@@ -1545,6 +1683,32 @@ def run_health_check(
                 recommendation="Verify active Thread Border Router routes and 802.15.4 radio health.",
             )
         )
+    icmp_ok_targets = {r.target for r in pings.results if r.reachable}
+    coap_failed = [r for r in coap_pings.results if not r.reachable]
+    wedged = [r.name for r in coap_failed if r.target in icmp_ok_targets]
+    if wedged:
+        combined.append(
+            HealthFinding(
+                severity="WARNING",
+                code="COAP_WEDGED_ACCESSORY",
+                title="Thread accessory answers ICMPv6 but fails Layer-7 CoAP Ping",
+                detail=f"ICMPv6 OK / CoAP timeout on: {', '.join(wedged[:6])}.",
+                recommendation=(
+                    "Power-cycle only the affected accessory for 5 seconds to reset its wedged HAP-over-CoAP task "
+                    "(or verify it is still plugged in)."
+                ),
+            )
+        )
+    elif coap_pings.total >= 2 and coap_pings.loss_pct >= 25.0:
+        combined.append(
+            HealthFinding(
+                severity="CRITICAL" if coap_pings.loss_pct >= 50.0 else "WARNING",
+                code="COAP_PING_FAILURE",
+                title="Thread device Layer-7 CoAP Ping loss",
+                detail=f"{coap_pings.reachable}/{coap_pings.total} accessories answered CoAP Ping ({coap_pings.loss_pct:.1f}% loss).",
+                recommendation="Inspect failed accessories for unplugged power, stale SRP entries, or wedged HAP firmware.",
+            )
+        )
 
     if not combined:
         combined.append(
@@ -1554,7 +1718,8 @@ def run_health_check(
                 title="HomeKit and Thread network look healthy",
                 detail=(
                     f"{len(topo.border_routers)} Border Router(s), {len(topo.partitions)} partition(s), "
-                    f"{topo.mdns_rate_per_sec:.1f} mDNS pkts/s, {pings.reachable}/{pings.total} Thread pings OK."
+                    f"{topo.mdns_rate_per_sec:.1f} mDNS pkts/s, "
+                    f"{pings.reachable}/{pings.total} ICMPv6 & {coap_pings.reachable}/{coap_pings.total} CoAP pings OK."
                 ),
                 recommendation="No issues detected.",
             )
@@ -1572,4 +1737,5 @@ def run_health_check(
         thread_pings=pings,
         verdict=verdict,
         findings=combined,
+        coap_pings=coap_pings,
     )

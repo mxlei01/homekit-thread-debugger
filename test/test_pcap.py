@@ -28,6 +28,7 @@ from homekit_thread_debugger.pcap import (
     IP_PROTO_UDP,
     PcapPacket,
     analyze_pcap,
+    build_coap_ping,
     internet_checksum,
     ipv4_header_checksum,
     ipv4_udp_checksum,
@@ -182,6 +183,15 @@ def test_parse_coap_header() -> None:
     assert coap.code_detail == 1
     assert coap.msg_id == 0x1234
     assert parse_coap_header(b"\x00\x00\x00\x00") is None
+
+    ping_wire = build_coap_ping(0x5678)
+    decoded = parse_coap_header(ping_wire)
+    assert decoded is not None
+    assert decoded.version == 1
+    assert decoded.msg_type == 0
+    assert decoded.code_class == 0
+    assert decoded.code_detail == 0
+    assert decoded.msg_id == 0x5678
 
 
 def test_analyze_pcap_healthy_baseline(tmp_path: Path) -> None:
