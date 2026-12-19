@@ -666,7 +666,16 @@ class _LiveHubAccum:
 class _TopologyAccumulator:
     """State accumulator for live mDNS topology scanning."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        ignore_source_ips: set[str] | None = None,
+        max_hap_queries: int = 16,
+    ) -> None:
+        self._ignore_source_ips: set[str] = {ip.lower() for ip in (ignore_source_ips or set())}
+        self._max_hap_queries = max(0, max_hap_queries)
+        self._hap_srv_queries = 0
+        self._hap_aaaa_queries = 0
         self.mdns_v4 = 0
         self.mdns_v6 = 0
         self.total_goodbyes = 0
@@ -697,6 +706,8 @@ class _TopologyAccumulator:
     def process_packet(self, src_ip: str, is_v6: bool, raw: bytes) -> None:
         """Process one received UDP mDNS datagram."""
         clean_src = src_ip.split("%", 1)[0]
+        if clean_src.lower() in self._ignore_source_ips:
+            return
         if is_v6:
             self.mdns_v6 += 1
         else:
@@ -746,7 +757,9 @@ class _TopologyAccumulator:
             self._queue_query(target, "SRV")
         elif low_name == "_hap._udp.local":
             self.hap_services.add(target)
-            self._queue_query(target, "SRV")
+            if self._hap_srv_queries < self._max_hap_queries:
+                self._hap_srv_queries += 1
+                self._queue_query(target, "SRV")
 
     def _handle_srv(self, src_ip: str, name: str, low_name: str, target: str) -> None:
         target_low = target.lower()
@@ -769,7 +782,9 @@ class _TopologyAccumulator:
             self.hap_services.add(name)
             self.hap_advertisers[src_ip] += 1
             self.hap_srv_targets[name] = target_low
-            self._queue_query(target, "AAAA")
+            if target_low not in self.host_v6_ula and self._hap_aaaa_queries < self._max_hap_queries:
+                self._hap_aaaa_queries += 1
+                self._queue_query(target, "AAAA")
 
     def _handle_txt(self, src_ip: str, name: str, low_name: str, txt: dict[str, bytes]) -> None:
         if "_hap._udp" in low_name:
@@ -1041,7 +1056,8 @@ def scan_topology(
     use_iface = interface or info.name
     use_ip = iface_ip or info.ipv4 or "0.0.0.0"  # nosec B104
 
-    acc = _TopologyAccumulator()
+    local_ips = {ip for ip in (use_ip, info.ipv4, info.ipv6_link_local) if ip and ip != "0.0.0.0"}  # nosec B104
+    acc = _TopologyAccumulator(ignore_source_ips=local_ips)
     sockets = _open_mdns_sockets(use_ip, use_iface)
     bootstrap_queries = [
         ("_meshcop._udp.local", "PTR"),
