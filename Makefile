@@ -20,9 +20,9 @@ audit:
 
 shellcheck:
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck debugger.sh; \
+		shellcheck debugger.sh generate_report.sh; \
 	else \
-		bash -n debugger.sh; \
+		bash -n debugger.sh generate_report.sh; \
 	fi
 
 check: lint audit shellcheck test

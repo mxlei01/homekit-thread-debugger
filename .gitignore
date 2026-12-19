@@ -12,8 +12,9 @@ dist/
 build/
 *.egg-info/
 
-# Local captures & diagnostic output (never commit raw LAN captures)
+# Local captures & diagnostic output (never commit raw LAN captures or reports)
 captures/
+reports/
 *.pcap
 *.pcapng
 *.jsonl

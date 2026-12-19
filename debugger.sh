@@ -166,6 +166,49 @@ prompt_anonymize_pcap() {
     run_with_flags "${cmd_args[@]}"
 }
 
+prompt_html_report() {
+    local mode=""
+    local open_ans=""
+    local out_path=""
+    local stamp=""
+    stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+    printf '\nHTML Report Mode:\n'
+    printf '  1) Live network diagnostic report (topology + routes + logs + pings + hub reachability)\n'
+    printf '  2) Offline PCAP file report\n'
+    read -r -p "Choose mode [1]: " mode || return 0
+    mode="${mode:-1}"
+    read -r -p "Open in browser after generation? (y/N) [N]: " open_ans || return 0
+
+    local open_flag=()
+    if [[ "${open_ans}" == "y" || "${open_ans}" == "Y" ]]; then
+        open_flag=("--open")
+    fi
+
+    if [[ "${mode}" == "2" ]]; then
+        local default_pcap="${LAST_PCAP:-${SCRIPT_DIR}/test/fixtures/storm_rejoin_anon.pcap}"
+        local pcap_path=""
+        read -r -p "PCAP file path [${default_pcap}]: " pcap_path || return 0
+        pcap_path="${pcap_path:-${default_pcap}}"
+        local default_out="${SCRIPT_DIR}/reports/pcap_report_${stamp}.html"
+        read -r -p "Output HTML path [${default_out}]: " out_path || return 0
+        out_path="${out_path:-${default_out}}"
+        if [[ ${#open_flag[@]} -gt 0 ]]; then
+            run_with_flags analyze-pcap "${pcap_path}" --html "${out_path}" "${open_flag[@]}"
+        else
+            run_with_flags analyze-pcap "${pcap_path}" --html "${out_path}"
+        fi
+    else
+        local default_out="${SCRIPT_DIR}/reports/homekit_report_${stamp}.html"
+        read -r -p "Output HTML path [${default_out}]: " out_path || return 0
+        out_path="${out_path:-${default_out}}"
+        if [[ ${#open_flag[@]} -gt 0 ]]; then
+            run_with_flags report --output "${out_path}" --duration "${SCAN_DURATION}" --check-hubs "${open_flag[@]}"
+        else
+            run_with_flags report --output "${out_path}" --duration "${SCAN_DURATION}" --check-hubs
+        fi
+    fi
+}
+
 configure_session() {
     local new_iface=""
     local new_dur=""
@@ -217,6 +260,7 @@ print_menu() {
     printf '  11) Analyze a PCAP Capture (or Bundled Anonymized Fixtures)\n'
     printf '  12) Anonymize & Slice a PCAP Capture for Safe Public Sharing\n'
     printf '  13) Run Test, Lint, Type & Security Suite (make check)\n'
+    printf '  14) Generate Visual HTML Diagnostic Report (+ SVG Block Diagram)\n'
     printf '   s) Session Settings (interface, duration, capture dir, JSON)\n'
     printf '   q) Quit\n'
     printf '%s\n' '--------------------------------------------------------------'
@@ -228,7 +272,7 @@ trap 'printf "\n(Use q to quit)\n"' INT
 while true; do
     print_menu
     choice=""
-    if ! read -r -p "Select an option [1-13, s, q]: " choice; then
+    if ! read -r -p "Select an option [1-14, s, q]: " choice; then
         printf '\nExiting.\n'
         break
     fi
@@ -302,6 +346,10 @@ while true; do
             ;;
         13)
             run_action make -C "${SCRIPT_DIR}" check
+            pause_for_menu
+            ;;
+        14)
+            prompt_html_report
             pause_for_menu
             ;;
         s|S)

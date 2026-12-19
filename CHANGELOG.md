@@ -20,5 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Interface auto-detection, live IPv4+IPv6 Thread Border Router topology scanner, kernel IPv6 route & NDP RA inspector, rate-limited Thread ICMPv6 pinger, IPv4 vs IPv6 hub reachability parity check, macOS `mDNSResponder` Goodbye/TSR log timeline, PTY-backed `dns-sd` Bonjour inventory, live hub watcher, synchronized mDNS+syslog capture, and one-shot `health` report.
 - **Unified CLI & Persistent Interactive Shell (`homekit_thread_debugger.cli`, `debugger.sh`)** (#5):
   - Full `argparse` CLI (`--json`, `-i/--interface`) and executable persistent menu launcher `./debugger.sh` with guided `sudo tcpdump` capture, session settings, and direct CLI passthrough.
+- **Self-Contained HTML Report & SVG Block Diagram Generator (`homekit_thread_debugger.report`, `generate_report.sh`)** (#19):
+  - Generates offline HTML dashboards for both live network scans (`report` / `./generate_report.sh`) and offline PCAP captures (`analyze-pcap --html`), including inline SVG network topology & connected/unreachable device block diagrams, Goodbye/TSR timeline charts, and filterable TREL/SRPL Border Router state tables.
 - **CI/CD, Security Hygiene & Documentation** (#6):
   - Pinned-SHA GitHub Actions CI (`ruff`, `ty`, `bandit`, `shellcheck`, `pytest --cov`, Python 3.11–3.14 Linux + macOS matrix) and weekly Dependabot updates.

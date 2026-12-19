@@ -1132,9 +1132,10 @@ def check_hub_reachability(
     *,
     duration: float = 5.0,
     interface: str | None = None,
+    topology: TopologyReport | None = None,
 ) -> HubReachabilityReport:
     """Compare IPv4 vs IPv6 ULA vs IPv6 Link-Local ping reachability across all discovered hubs."""
-    topo = scan_topology(duration=duration, interface=interface)
+    topo = topology if topology is not None else scan_topology(duration=duration, interface=interface)
     use_iface = topo.interface
     results: list[HubReachabilityResult] = []
     ipv6_asymmetric: list[str] = []
